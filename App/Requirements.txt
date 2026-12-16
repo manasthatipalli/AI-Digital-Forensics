@@ -1,0 +1,12 @@
+# Install PyTorch FIRST (see README.md, step 2a), then:  pip install -r requirements.txt
+# For the exact versions used on Kaggle, use requirements_kaggle.txt from demo_assets.zip instead.
+streamlit>=1.30
+torch
+torchvision
+transformers
+ultralytics
+opencv-python
+numpy
+pandas
+pillow
+matplotlib
