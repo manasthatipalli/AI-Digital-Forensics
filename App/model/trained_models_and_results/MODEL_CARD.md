@@ -19,7 +19,7 @@
 ## Reload the classifier
 ```python
 import torch, torch.nn as nn
-fin = torch.load("final_heads.pt", map_location="cpu", weights_only=False)   # only load files you trust
+fin = torch.load("final_heads.pt", map_location="cpu", weights_only=False)
 classes, mu, sd = fin["classes"], fin["mu"], fin["sd"]
 class MIL(nn.Module):
     def __init__(self, d_in=512, d=256, nc=14):
