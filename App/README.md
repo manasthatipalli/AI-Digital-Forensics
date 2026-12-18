@@ -18,7 +18,7 @@ It is a research prototype. It supports an analyst; it does not decide anything.
 App/
   app.py                       <- the Streamlit app
   README.md                    <- this file
-  requirements.txt
+  Requirements.txt
   model/
     trained_models_and_results/    <- the folder you extracted from trained_models_and_results.zip
       final_heads.pt               (used)
@@ -31,7 +31,6 @@ App/
 
 The app also finds the demo assets if you extracted demo_assets.zip into App/model/demo_assets/ (then the clips are in
 App/model/demo_assets/test_clips/ and CLIP is in App/model/demo_assets/model/clip/). Either layout works.
-  data/                        <- created automatically on first run (custody ledger, signing key, reports, uploads)
 
 Your current layout already matches the "model/trained_models_and_results" part.
 
@@ -59,7 +58,7 @@ Activate your environment (yours is called rumor):
 
 2b. Install the other packages:
 
-        pip install -r requirements.txt
+        pip install -r Requirements.txt
 
     If you received requirements_kaggle.txt inside demo_assets.zip, you can use it instead. It lists the exact versions
     the models were trained and tested with:
@@ -130,21 +129,20 @@ Kaggle dataset page) is a more convincing live illustration, but accuracy on raw
                                          then run streamlit again.
   "Cannot open this video file"          The codec is not supported by OpenCV. Convert it, for example:
                                              ffmpeg -i input.avi -c:v libx264 output.mp4
-  "Custody ledger FAILED verification"   Files in data/ were edited or deleted by hand. To start fresh, close the app, delete the
-                                         data folder, and start again. This erases the custody history, so only do it for a demo.
+  "Custody ledger FAILED verification"   Stop analysis and investigate the records. A new session starts a separate history.
   Warning mentioning torch.classes       Harmless. Use --server.fileWatcherType none to hide it.
   The page does not update               Press "R" in the browser, or restart the app.
 
 
 7. Security and honesty notes
 -----------------------------
-  - data/ledger_key.bin is the ledger signing key. Do not share it or commit it to git. In a real deployment the ledger
-    anchor (data/ledger_anchor.json) must be stored OUTSIDE the machine that writes the ledger.
+  - A temporary directory holds uploads, reports, the signing key and the ledger for one session. Save reports before leaving.
+    Anyone controlling this server could rewrite the ledger and its anchor. Independent verification requires external custody.
   - The ledger is a signed hash chain, not a blockchain. It detects edits, deletions and forged entries when verified with
     the key and the anchor. It does not make evidence admissible; that is a legal question.
   - Model files are loaded with torch.load(weights_only=False). Only use model files you created yourself.
   - Streamlit listens on localhost only by default. Do not expose it to the internet with sensitive footage.
-
+  - Bind Streamlit to 127.0.0.1 for local testing. Use only synthetic or authorized footage.
 Validated results (held-out UCF-Crime test videos, 290 videos, official split, evaluated by video):
   - 14-way accuracy 62.1% [56.9, 67.2], macro-F1 0.309 [0.248, 0.373]; always-"Normal" baseline 51.7% / 0.049
   - 13-way crime-type accuracy 37.9% [30.3, 45.8] (chance 7.7%)

@@ -1,12 +1,3 @@
-"""
-AI-assisted forensic video triage - Streamlit demo (research prototype, decision support only).
-
-Run from this folder, with your conda environment active:
-
-    streamlit run app.py
-
-See README.md for setup, folder layout and troubleshooting.
-"""
 import os
 import io
 import json
@@ -16,6 +7,7 @@ import hashlib
 import base64
 import secrets
 import threading
+import tempfile
 import datetime
 import html
 import random
@@ -38,19 +30,19 @@ try:
     import matplotlib.pyplot as plt
     from transformers import CLIPModel
     from ultralytics import YOLO
-except Exception as ex:  # a missing or broken package
+except Exception as ex:
     st.error("A required package is missing or broken: %s\n\nSee README.md, step 2 (install packages)." % ex)
     st.stop()
 
-# ------------------------------------------------------------------ paths
 HERE = Path(__file__).resolve().parent
-DATA = HERE / "data"
+if "_workspace" not in st.session_state:
+    st.session_state["_workspace"] = tempfile.TemporaryDirectory(prefix="triage-")
+DATA = Path(st.session_state["_workspace"].name)
 for d in (DATA, DATA / "reports", DATA / "uploads", DATA / "_tamper"):
     d.mkdir(parents=True, exist_ok=True)
 
 
 def find_clips_dir():
-    """Bundled test clips: App/test_clips, or App/model/demo_assets/test_clips (if demo_assets.zip was extracted into model/)."""
     for c in (HERE / "test_clips", HERE / "model" / "demo_assets" / "test_clips"):
         if c.exists() and (list(c.glob("*.mp4")) or list(c.glob("*.avi"))):
             return c
@@ -58,7 +50,6 @@ def find_clips_dir():
 
 
 def find_clip_model_dir():
-    """Offline CLIP weights: App/model/clip, or App/model/demo_assets/model/clip."""
     for c in (HERE / "model" / "clip", HERE / "model" / "demo_assets" / "model" / "clip"):
         if (c / "config.json").exists():
             return c
@@ -88,14 +79,13 @@ for p in (HEADS_PT, STATS_PT, WEAPON_PT):
         st.error("Missing model file: %s" % p)
         st.stop()
 
-# ------------------------------------------------------------------ device / constants
 dev = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 ON_GPU = dev.type == "cuda"
 DT = torch.float16 if ON_GPU else torch.float32
 MAX_FRAMES = 256 if ON_GPU else 160
 W_MAX = 48 if ON_GPU else 16
 YOLO_DEV = 0 if ON_GPU else "cpu"
-REFER_THR = 0.343      # review threshold = 70%-coverage threshold set on cross-validation predictions
+REFER_THR = 0.343
 GENESIS = "0" * 64
 
 
@@ -104,7 +94,6 @@ def sync():
         torch.cuda.synchronize()
 
 
-# ------------------------------------------------------------------ hashing + ledger
 def canon(d):
     return json.dumps(d, sort_keys=True, separators=(",", ":")).encode()
 
@@ -172,7 +161,6 @@ class LedgerFile:
         return e
 
     def write_anchor(self):
-        # In a real deployment the anchor (head hash + length) is stored OUTSIDE the ledger.
         with open(ANCHOR_PATH, "w", encoding="utf-8") as f:
             json.dump({"length": len(self.entries), "head_hash": self.entries[-1]["entry_hash"], "created_utc": now_utc()}, f, indent=2)
 
@@ -188,9 +176,7 @@ def get_lock():
     return threading.Lock()
 
 
-# ------------------------------------------------------------------ models
 class MIL(nn.Module):
-    """Attention-pool multiple-instance head (identical to the evaluated model)."""
 
     def __init__(self, d_in=512, d=256, nc=14):
         super().__init__()
@@ -247,9 +233,10 @@ LOCK = get_lock()
 
 
 def init_ledger():
-    """First run on a machine: new signing key + SYSTEM_INIT record with the model-file hashes."""
     if LED_PATH.exists() and KEY_PATH.exists() and ANCHOR_PATH.exists():
         return
+    if any(p.exists() for p in (LED_PATH, KEY_PATH, ANCHOR_PATH)):
+        raise RuntimeError("Incomplete custody records. Analysis stopped.")
     KEY_PATH.write_bytes(secrets.token_bytes(32))
     LED_PATH.write_text("")
     led = LedgerFile(LED_PATH, KEY_PATH.read_bytes())
@@ -258,8 +245,9 @@ def init_ledger():
 
 
 def sync_clips():
-    """Register bundled test clips that are not yet in the ledger as ACQUIRED evidence (a normal ledger append)."""
     led = LedgerFile(LED_PATH, KEY_PATH.read_bytes())
+    if verify_ledger(led.entries, led.key, json.loads(ANCHOR_PATH.read_text())):
+        return
     known = set(e["evidence_id"] for e in led.entries if e["action"] == "ACQUIRED")
     added = False
     for p in clip_files():
@@ -283,12 +271,14 @@ def custody_check(led, path):
     hit = [e for e in acq if e["evidence_sha256"] == h]
     if hit:
         return "VERIFIED", hit[0]["evidence_id"], h
+    for entry in acq:
+        if entry["details"].get("original_name") == Path(path).name:
+            return "MISMATCH", entry["evidence_id"], h
     if any(e["evidence_id"] == stem for e in acq):
         return "MISMATCH", stem, h
     return "NEW", "EV-U-%s" % h[:8], h
 
 
-# ------------------------------------------------------------------ video -> training-domain frames
 def letterbox64(rgb):
     h, w = rgb.shape[:2]
     s = 64.0 / max(h, w)
@@ -301,8 +291,6 @@ def letterbox64(rgb):
 
 
 def sample_video(path, max_frames=MAX_FRAMES):
-    """About 3 sampled frames per second of video time (training used every 10th frame of ~30 fps videos).
-    Files at <= 6 fps (the bundled clips) are already sampled, so every frame is used."""
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
         raise ValueError("Cannot open this video file.")
@@ -344,7 +332,6 @@ def sample_video(path, max_frames=MAX_FRAMES):
 
 
 def content_box(f64):
-    """Same rule as training: pixels with max channel > 12; rows/columns present in > 5% of frames; min side 24."""
     mask = f64.max(-1) > 12
     rf, cf = mask.any(2).mean(0), mask.any(1).mean(0)
     r, c = np.where(rf > 0.05)[0], np.where(cf > 0.05)[0]
@@ -383,7 +370,7 @@ def classify(fb):
     sec[pred] = -1
     run = int(sec.argmax())
     s = torch.zeros(len(fb), device=dev)
-    for m in heads:  # per-frame contribution to the logit margin (prediction vs runner-up)
+    for m in heads:
         h = m.proj(xb)
         a = m.aw(torch.tanh(m.av(h)) * torch.sigmoid(m.au(h))).squeeze(-1)
         w = torch.softmax(a, 1)
@@ -443,7 +430,6 @@ def thumb(frame, box, w=256):
     return cv2.resize(c, (w, max(1, int(w * c.shape[0] / c.shape[1]))), interpolation=cv2.INTER_CUBIC)
 
 
-# ------------------------------------------------------------------ report (HTML)
 REPORT_CSS = ("body{font-family:Arial,sans-serif;max-width:980px;margin:24px auto;color:#222}h1{font-size:22px}"
               "h2{font-size:16px;border-bottom:1px solid #ccc;padding-bottom:3px;margin-top:22px}"
               "table{border-collapse:collapse;font-size:13px}td,th{border:1px solid #bbb;padding:3px 8px;text-align:left}"
@@ -519,7 +505,6 @@ def build_report(R, led):
 <p class='mono'>Ledger head hash: {head_hash}<br>A REPORT_GENERATED entry with this report's SHA-256 follows in the ledger.</p></body></html>"""
 
 
-# ------------------------------------------------------------------ the pipeline
 def analyze(path, explain=True, weapons=True):
     with LOCK:
         timing, t_all = {}, time.perf_counter()
@@ -600,7 +585,6 @@ def analyze(path, explain=True, weapons=True):
         return R
 
 
-# ------------------------------------------------------------------ UI
 def show_result(R):
     st_ = R["status"]
     if st_ == "LEDGER_FAILURE":
@@ -689,6 +673,7 @@ st.caption("Research prototype - decision support only. It is not a determinatio
 left, right = st.columns([1, 2])
 with left:
     st.subheader("1. Choose a video")
+    st.caption("Uploads, reports and custody history are temporary and limited to this session. Download reports before leaving.")
     mode = st.radio("Video source", ["Bundled test clip", "Upload a video"], horizontal=True)
     path, tamper, upload = None, False, None
     clips = clip_files()
@@ -725,7 +710,7 @@ with left:
             if upload is None:
                 st.warning("Please upload a video first.")
             else:
-                dst = DATA / "uploads" / Path(upload.name).name
+                dst = Path(tempfile.mkdtemp(dir=DATA / "uploads")) / Path(upload.name).name
                 dst.write_bytes(upload.getbuffer())
                 run_path = str(dst)
         if run_path:
