@@ -37,50 +37,29 @@ Your current layout already matches the "model/trained_models_and_results" part.
 
 2. One-time setup (PowerShell or Anaconda Prompt)
 -------------------------------------------------
-Open a terminal in the App folder, for example:
+Start in the repository root with Git LFS installed and your Python 3.12 environment active.
 
-    cd "E:\Development\AVR\Development Projects\Transforming Crime Scene Investigations Through the Integration of Artificial Intelligence in Digital Forensics\App"
+    git lfs pull
+    git lfs fsck
+    cd App
+    python -m pip install -r Requirements.txt
 
-Activate your environment (yours is called rumor):
-
-    conda activate rumor
-
-2a. Install PyTorch first. Pick ONE of these.
-
-    CPU only (works everywhere, slower):
-        pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-
-    NVIDIA GPU (faster). Check pytorch.org/get-started/locally for the line that matches your driver, for example:
-        pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
-
-    Check that it worked:
-        python -c "import torch; print(torch.__version__, 'CUDA available:', torch.cuda.is_available())"
-
-2b. Install the other packages:
-
-        pip install -r Requirements.txt
-
-    If you received requirements_kaggle.txt inside demo_assets.zip, you can use it instead. It lists the exact versions
-    the models were trained and tested with:
-
-        pip install -r requirements_kaggle.txt
-
-    If a pinned version is not available for your Python or Windows, remove the "==version" part of that line and retry.
-    Python 3.10 or newer is recommended (the training notebook used the version written in PYTHON_VERSION.txt).
-
+The CPU container uses the PyTorch CPU wheel index. On Linux the desktop OpenCV wheel also needs libGL and GLib.
+Only load trusted checkpoints. The application checks all three digests before deserialization.
+For the environment and optional container, see the root README.
 
 3. Run
 ------
 From the App folder, with the environment active:
 
-    streamlit run app.py
+    python -m streamlit run app.py --server.address 127.0.0.1
 
 Your browser opens http://localhost:8501. To stop the app press Ctrl+C in the terminal.
 
 Useful options:
-    streamlit run app.py --server.maxUploadSize 1000        (allow uploads up to 1000 MB; the default is 200 MB)
-    streamlit run app.py --server.port 8502                 (if port 8501 is busy)
-    streamlit run app.py --server.fileWatcherType none      (hides a harmless torch/Streamlit file-watcher warning)
+    python -m streamlit run app.py --server.address 127.0.0.1 --server.maxUploadSize 1000        (allow uploads up to 1000 MB; the default is 200 MB)
+    python -m streamlit run app.py --server.address 127.0.0.1 --server.port 8502                 (if port 8501 is busy)
+    python -m streamlit run app.py --server.address 127.0.0.1 --server.fileWatcherType none      (hides a harmless torch/Streamlit file-watcher warning)
 
 The first start is slow: the models load (and CLIP downloads if model/clip is missing). Later starts are faster.
 

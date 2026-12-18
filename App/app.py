@@ -207,6 +207,14 @@ class ClipEnc(nn.Module):
 
 @st.cache_resource(show_spinner="Loading models (the first run downloads CLIP, about 600 MB, unless model/clip exists)...")
 def load_all():
+    expected = {
+        "best.pt": "d16dd0739388488b814ca9ec92ceb60f68fe771266e7bef4cd3858af9a61fc42",
+        "clip_feat_stats.pt": "f9348169160748bea8ed70282259c79c770eb158a0a8ade8d30e16b58b25c7c5",
+        "final_heads.pt": "b808da41ff344d00cf094693cd7e2e4304348bd2f61ac6d28c373139272834ab",
+    }
+    for path in (HEADS_PT, STATS_PT, WEAPON_PT):
+        if sha256_file(path) != expected[path.name]:
+            raise RuntimeError(f"Invalid model file {path.name}. Verify Git LFS checkout and checkpoint integrity.")
     fin = torch.load(str(HEADS_PT), map_location="cpu", weights_only=False)
     classes = fin["classes"]
     mu, sd = fin["mu"].to(dev), fin["sd"].to(dev)
@@ -217,7 +225,7 @@ def load_all():
         m.eval()
         heads.append(m)
     clip_src = str(CLIP_LOCAL) if (CLIP_LOCAL / "config.json").exists() else "openai/clip-vit-base-patch16"
-    clip = CLIPModel.from_pretrained(clip_src, torch_dtype=DT)
+    clip = CLIPModel.from_pretrained(clip_src, dtype=DT, use_safetensors=False if clip_src == "openai/clip-vit-base-patch16" else None)
     enc = ClipEnc(clip).to(dev).eval()
     yolo = YOLO(str(WEAPON_PT))
     prov = {"final_heads.pt": sha256_file(HEADS_PT), "clip_feat_stats.pt": sha256_file(STATS_PT),
@@ -533,6 +541,7 @@ def analyze(path, explain=True, weapons=True):
             led.append("demo_user", "ACQUIRED", ev_id, h, {"source": "uploaded via demo", "size_bytes": R["size"], "original_name": R["file"]})
         else:
             led.append("lab_system", "HASH_VERIFIED", ev_id, h, {"result": "match"})
+        led.write_anchor()
         t0 = time.perf_counter()
         f64, small, times = sample_video(path)
         timing["decode + sample"] = time.perf_counter() - t0
@@ -585,6 +594,12 @@ def analyze(path, explain=True, weapons=True):
         return R
 
 
+def private_image(target, image, width, caption=None):
+    target.markdown(f'<img src="data:image/png;base64,{b64png(image)}" width="{width}" style="max-width:100%" alt="Analysis image">', unsafe_allow_html=True)
+    if caption:
+        target.caption(caption)
+
+
 def show_result(R):
     st_ = R["status"]
     if st_ == "LEDGER_FAILURE":
@@ -616,7 +631,7 @@ def show_result(R):
     st.subheader("Evidence frames (strongest support for the model's label)")
     cols = st.columns(3)
     for col, x in zip(cols, R["evidence"]):
-        col.image(x["img"], caption="t = %.1f s | evidence score %.3f" % (x["t"], x["score"]), width=260)
+        private_image(col, x["img"], caption="t = %.1f s | evidence score %.3f" % (x["t"], x["score"]), width=260)
     st.caption("These are the frames that contributed most to the model's decision. They describe the model's behaviour; "
                "they do not show that the label is correct.")
     with st.expander("Per-frame evidence score over time"):
@@ -624,7 +639,7 @@ def show_result(R):
 
     if R["heat"] is not None:
         st.subheader("Occlusion map (top evidence frame)")
-        st.image(R["heat"], width=620)
+        private_image(st, R["heat"], width=620)
 
     st.subheader("Weapon detector (candidate detections only)")
     if R["weapon_checked"]:
@@ -632,7 +647,7 @@ def show_result(R):
                  "small objects in CCTV footage, so no detection does not mean no weapon." % (R["n_weapon"], R["weapon_checked"]))
         wcols = st.columns(4)
         for col, (c, i, a) in zip(wcols, R["weapon_hits"][:4]):
-            col.image(a, caption="frame %d | conf %.2f" % (i, c), width=240)
+            private_image(col, a, caption="frame %d | conf %.2f" % (i, c), width=240)
     else:
         st.write("Not run.")
 
@@ -640,7 +655,9 @@ def show_result(R):
     st.write("Entries added by this analysis: %s" % R["new_entries"])
     st.code("Ledger head hash: %s" % R["head"])
     with open(R["report_path"], "rb") as f:
-        st.download_button("Download report (HTML)", data=f.read(), file_name=os.path.basename(R["report_path"]), mime="text/html")
+        encoded = base64.b64encode(f.read()).decode("ascii")
+        filename = html.escape(os.path.basename(R["report_path"]), quote=True)
+        st.markdown(f'<a download="{filename}" href="data:text/html;base64,{encoded}" style="display:inline-block;padding:.35rem .75rem;border:1px solid currentColor;border-radius:.5rem;text-decoration:none;color:inherit">Download report (HTML)</a>', unsafe_allow_html=True)
     with st.expander("Timing by stage"):
         st.table(pd.DataFrame({"seconds": [round(v, 3) for v in R["timing"].values()]}, index=list(R["timing"].keys())))
 
@@ -668,6 +685,7 @@ with st.sidebar:
                                     "evidence": x["evidence_id"]} for x in led_v.entries[-15:]]))
 
 st.title("AI-assisted forensic video triage")
+st.caption("[Source code](https://github.com/manasthatipalli/AI-Digital-Forensics) · AGPL-3.0 · Use synthetic or authorized footage only.")
 st.caption("Research prototype - decision support only. It is not a determination of fact or guilt.")
 
 left, right = st.columns([1, 2])
@@ -688,12 +706,14 @@ with left:
         upload = st.file_uploader("Upload a video file", type=["mp4", "avi", "mov", "mkv", "m4v"])
         if upload is not None:
             try:
-                st.video(upload.getvalue())
+                encoded = base64.b64encode(upload.getbuffer()).decode("ascii")
+                st.markdown(f'<video controls style="width:100%" src="data:video/mp4;base64,{encoded}"></video>', unsafe_allow_html=True)
             except Exception:
                 pass
     go = st.button("Analyze", type="primary")
 
     if go:
+        st.session_state.pop("R", None)
         run_path = None
         if mode == "Bundled test clip":
             if path is None:
@@ -719,7 +739,11 @@ with left:
                     st.session_state["R"] = analyze(run_path, explain=explain, weapons=weapons)
             except Exception as ex:
                 st.session_state["R"] = None
-                st.error("Error: %s" % ex)
+                st.error("Analysis failed. Check the video format and try again.")
+            finally:
+                if mode == "Upload a video":
+                    dst.unlink(missing_ok=True)
+                    dst.parent.rmdir()
 
 with right:
     st.subheader("2. Result")
