@@ -41,7 +41,7 @@ The binary ranking score does not measure accuracy across all categories. Some c
 
 ## Local installation
 
-Use Git LFS and a fresh Python 3.11 virtual environment. Start in the repository root. Check the origin of all checkpoints before loading them because deserialization can execute code.
+Use Git LFS and a fresh Python 3.12 virtual environment. Start in the repository root. Check the origin of all checkpoints before loading them because deserialization can execute code.
 
 ```sh
 git lfs install --local
@@ -57,7 +57,7 @@ python -m pip install -r App/Requirements.txt
 python -m streamlit run App/app.py --server.address 127.0.0.1
 ```
 
-The first run needs network access for `openai/clip-vit-base-patch16` unless a local copy is available. Choose **Upload a video** because the repository excludes test footage. See the [application guide](App/README.md) for offline setup. Dependency versions are unpinned and a clean installation still requires validation.
+The first run needs network access for `openai/clip-vit-base-patch16` unless a local copy is available. Choose **Upload a video** because the repository excludes test footage. See the [application guide](App/README.md) for offline setup. The CPU test used Python 3.12, PyTorch 2.8.0+cpu and the headless build of OpenCV 4.12.0. The container uses the desktop OpenCV package required by Ultralytics.
 
 ## Privacy and limitations
 
@@ -65,3 +65,26 @@ The first run needs network access for `openai/clip-vit-base-patch16` unless a l
 - A modified file with the same name can trigger a mismatch. A renamed, modified file may be registered as new. Keep the original digest independently.
 - The ledger and its anchor share a trust boundary. The prototype provides no independent timestamping, authenticated examiner identities or durable evidence archive.
 - Use authorized demonstrations only. Public release requires a review of dataset provenance, checkpoint redistribution rights, [Ultralytics licensing](https://www.ultralytics.com/license) and access controls for uploaded and downloadable media.
+
+## Local verification
+
+A two-second synthetic FFmpeg test pattern exercised the upload, CPU inference and HTML download paths. The application sampled seven frames, generated three evidence images and an occlusion map, and recorded zero candidate detections. The downloaded report included the original SHA-256. Changing one bit under the same filename triggered a refusal and a custody event.
+
+**False positive observed.** The classifier suggested Arson with a probability of 0.377 for a generated pattern with no real incident. This exceeds the 0.343 referral threshold. Review every result, including suggestions above the threshold. This test checks execution and supplies no evidence of predictive accuracy.
+
+## Docker
+
+After retrieving Git LFS files, build from the repository root. The image copies application files and checkpoints only. It downloads CLIP on first use. Keep the service private while evaluating it.
+
+```sh
+docker build -t forensic-triage .
+docker run --rm -p 127.0.0.1:7860:7860 forensic-triage
+```
+
+The container listens on port 7860. An untested container build or a successful health check alone does not establish functional readiness.
+
+## License and provenance
+
+The author's original project code is available under the [GNU Affero General Public License, version 3 only](LICENSE). The software comes without warranty. Any network deployment must offer its users the corresponding source for the running version as applicable under the license.
+
+The training notebook references the [UCF Crime Dataset](https://www.kaggle.com/datasets/odins0n/ucf-crime-dataset) and [Weapons in Images](https://www.kaggle.com/datasets/jubaerad/weapons-in-images-segmented-videos). Kaggle lists CC0 for the former and Open Database License with Database Contents License for the latter. The repository excludes those datasets. Check original media rights and [Ultralytics terms](https://www.ultralytics.com/license) before distributing checkpoints or operating a public service. The project license does not grant additional rights over third-party material. CLIP comes from [OpenAI's model repository](https://huggingface.co/openai/clip-vit-base-patch16).
