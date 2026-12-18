@@ -26,3 +26,9 @@ App/model/trained_models_and_results/yolo_runs/**/val_batch*.jpg
 App/model/demo_assets/
 App/model/trained_models_and_results/ckpt/
 App/model/trained_models_and_results/ckpt2/
+App/test_clips/
+**/ledger_key.bin
+**/ledger_anchor.json
+**/ledger.jsonl
+App/uploads/
+App/reports/

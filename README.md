@@ -1,0 +1,67 @@
+# Transforming Crime Scene Investigations Through the Integration of Artificial Intelligence in Digital Forensics
+
+A Streamlit research prototype for reviewing video evidence. It pairs suggested event categories and selected frames with a record of the file that produced them. A human examiner must assess the original footage and its context. The application cannot establish guilt or determine whether a crime occurred.
+
+**Live demo** · No verified public deployment. Use synthetic clips for local evaluation.
+
+## Review workflow
+
+An examiner reviewing hours of footage needs to locate relevant moments and demonstrate which file was inspected. Re-encoding a video can change both its hash and its predictions. The application keeps these questions separate.
+
+1. **Check the file.** SHA-256 identifies the uploaded bytes. The first upload establishes a reference within the session. A match confirms byte equality with that reference, without proving how the video was created.
+2. **Review the suggestion.** OpenCV samples the video. CLIP encodes the frames and an ensemble scores 14 categories. Low confidence triggers referral for human review. A separate Ultralytics YOLO component flags possible weapons.
+3. **Inspect the frames.** Logit margins rank frames by their contribution to the suggested label. An optional occlusion map shows how masking regions changes the score. These visualizations describe model behavior and can be misleading.
+4. **Export the review.** The HTML report includes file identity, results and custody events. The application records the report digest in an HMAC-authenticated hash chain.
+
+## Architecture and methodology
+
+| Component | Responsibility |
+| --- | --- |
+| [Streamlit application](App/app.py) | Upload, review controls, temporary session storage and report download |
+| OpenCV, NumPy and Pillow | Decode video, sample frames and prepare images |
+| Transformers and PyTorch | CLIP ViT-B/16 frame embeddings and attention-based multiple-instance learning |
+| Pandas and Matplotlib | Results tables and visual explanations |
+| [Training notebook](App/model/crim-model.ipynb) | Experiments, evaluation and model export |
+
+Training used video-level labels. The classifier standardizes 512-dimensional frame vectors with training statistics, samples up to 256 frames and averages five classifiers' probabilities. The [model card](App/model/trained_models_and_results/MODEL_CARD.md) reports a referral threshold of 0.343 selected by cross-validation.
+
+## Reported evaluation
+
+The model card reports the following results on 290 held-out UCF-Crime videos. Per-video predictions are excluded from this repository, so these figures have not been independently reproduced.
+
+| Measure | Reported result |
+| --- | ---: |
+| 14-class accuracy | 62.1% |
+| Always predict Normal | 51.7% |
+| Macro F1 | 0.309 |
+| Crime versus normal ROC AUC | 0.958 |
+| Crime category accuracy on crime videos | 37.9% |
+
+The binary ranking score does not measure accuracy across all categories. Some categories have only two to five test examples. The detector's reported mAP at IoU 0.5 fell from 0.775 on web images to 0.016 on two CCTV videos. That small sample cannot establish field reliability.
+
+## Local installation
+
+Use Git LFS and a fresh Python 3.11 virtual environment. Start in the repository root. Check the origin of all checkpoints before loading them because deserialization can execute code.
+
+```sh
+git lfs install --local
+git lfs pull
+git lfs fsck
+python -m venv .venv
+```
+
+Activate with `.venv\Scripts\Activate.ps1` in PowerShell or `source .venv/bin/activate` in Bash. Then run the following commands.
+
+```sh
+python -m pip install -r App/Requirements.txt
+python -m streamlit run App/app.py --server.address 127.0.0.1
+```
+
+The first run needs network access for `openai/clip-vit-base-patch16` unless a local copy is available. Choose **Upload a video** because the repository excludes test footage. See the [application guide](App/README.md) for offline setup. Dependency versions are unpinned and a clean installation still requires validation.
+
+## Privacy and limitations
+
+- Each session uses temporary storage for uploads, reports, the signing key and custody records. Download reports before leaving. A fresh session or server restart can lose access to history.
+- A modified file with the same name can trigger a mismatch. A renamed, modified file may be registered as new. Keep the original digest independently.
+- The ledger and its anchor share a trust boundary. The prototype provides no independent timestamping, authenticated examiner identities or durable evidence archive.
+- Use authorized demonstrations only. Public release requires a review of dataset provenance, checkpoint redistribution rights, [Ultralytics licensing](https://www.ultralytics.com/license) and access controls for uploaded and downloadable media.
