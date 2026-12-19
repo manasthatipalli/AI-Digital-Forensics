@@ -2,7 +2,7 @@
 
 A Streamlit research prototype for reviewing video evidence. It pairs suggested event categories and selected frames with a record of the file that produced them. A human examiner must assess the original footage and its context. The application cannot establish guilt or determine whether a crime occurred.
 
-**[Live demo](https://manas-ai-digital-forensics.streamlit.app/)** · Restricted access on Streamlit Community Cloud. Use synthetic clips only. The deployment tracks `main` and runs `App/app.py` with Python 3.12.
+**[Live demo](https://manas-ai-digital-forensics.streamlit.app/)** · Public research demo on Streamlit Community Cloud. Choose **Upload a video** and use synthetic clips only. Do not upload sensitive evidence. The deployment tracks `main` and runs `App/app.py` with Python 3.12.
 
 **Cloud test.** A two-second synthetic H.264 pattern produced three evidence frames and an occlusion map. The classifier suggested Arson (0.25) and referred it for review. YOLO flagged none of six frames. The app generated an HTML report, verified the custody chain and rejected a one-bit change under the original filename. A second browser session showed only its initial ledger entry. These checks establish execution on one input and do not measure accuracy.
 
