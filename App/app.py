@@ -667,7 +667,6 @@ with st.sidebar:
     explain = st.checkbox("Compute occlusion map", True)
     weapons = st.checkbox("Run weapon detector", True)
     st.caption("Device: %s | review threshold: %s" % (dev.type.upper(), REFER_THR))
-    st.caption("Clips folder: %s" % CLIPS.relative_to(HERE) if CLIPS.exists() else "Clips folder: not found")
     st.caption("CLIP weights: %s" % ("local copy" if (CLIP_LOCAL / "config.json").exists() else "downloaded from Hugging Face"))
     st.divider()
     st.header("Custody ledger")
@@ -692,16 +691,15 @@ left, right = st.columns([1, 2])
 with left:
     st.subheader("1. Choose a video")
     st.caption("Uploads, reports and custody history are temporary and limited to this session. Download reports before leaving.")
-    mode = st.radio("Video source", ["Bundled test clip", "Upload a video"], horizontal=True)
-    path, tamper, upload = None, False, None
     clips = clip_files()
+    mode = "Upload a video"
+    if clips:
+        mode = st.radio("Video source", ["Bundled test clip", "Upload a video"], horizontal=True)
+    path, tamper, upload = None, False, None
     if mode == "Bundled test clip":
-        if clips:
-            choice = st.selectbox("Test clip", [p.stem for p in clips])
-            path = str(dict((p.stem, p) for p in clips)[choice])
-            tamper = st.checkbox("Simulate tampering (flip 1 bit in a copy of this clip)", False)
-        else:
-            st.info("No clips found. Looked in test_clips/ and model/demo_assets/test_clips/ (see README.md), or switch to 'Upload a video'.")
+        choice = st.selectbox("Test clip", [p.stem for p in clips])
+        path = str(dict((p.stem, p) for p in clips)[choice])
+        tamper = st.checkbox("Simulate tampering (flip 1 bit in a copy of this clip)", False)
     else:
         upload = st.file_uploader("Upload a video file", type=["mp4", "avi", "mov", "mkv", "m4v"])
         if upload is not None:
