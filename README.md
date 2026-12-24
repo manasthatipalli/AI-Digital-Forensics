@@ -20,6 +20,7 @@ An examiner reviewing hours of footage needs to locate relevant moments and demo
 | Component | Responsibility |
 | --- | --- |
 | [Streamlit application](App/app.py) | Upload, review controls, temporary session storage and report download |
+| [Inference module](App/forensic_models.py) | Load models on demand, extract features and score video frames |
 | OpenCV, NumPy and Pillow | Decode video, sample frames and prepare images |
 | Transformers and PyTorch | CLIP ViT-B/16 frame embeddings and attention-based multiple-instance learning |
 | Pandas and Matplotlib | Results tables and visual explanations |
@@ -59,7 +60,7 @@ python -m pip install -r App/Requirements.txt
 python -m streamlit run App/app.py --server.address 127.0.0.1
 ```
 
-The first run needs network access for `openai/clip-vit-base-patch16` unless a local copy is available. Choose **Upload a video** because the repository excludes test footage. See the [application guide](App/README.md) for offline setup. The CPU test used Python 3.12, PyTorch 2.8.0+cpu and the headless build of OpenCV 4.12.0. The container uses the desktop OpenCV package required by Ultralytics.
+The upload screen and custody ledger open before model initialization. The first analysis needs network access for `openai/clip-vit-base-patch16` unless a local or cached copy is available. The app loads YOLO only when weapon detection is selected. Choose **Upload a video** because the repository excludes test footage. See the [application guide](App/README.md) for offline setup. The CPU test used Python 3.12, PyTorch 2.8.0+cpu and the headless build of OpenCV 4.12.0. The container uses the desktop OpenCV package required by Ultralytics.
 
 ## Privacy and limitations
 

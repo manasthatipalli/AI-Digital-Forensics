@@ -4,7 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2
 WORKDIR /home/app/service
 COPY App/Requirements.txt App/Requirements.txt
 RUN pip install --index-url https://download.pytorch.org/whl/cpu torch==2.8.0+cpu torchvision==0.23.0+cpu && pip install -r App/Requirements.txt
-COPY App/app.py App/app.py
+COPY App/app.py App/forensic_models.py App/
 COPY App/model/trained_models_and_results/ App/model/trained_models_and_results/
 RUN python -c "from pathlib import Path; p=list(Path('App').rglob('*.pt')); assert len(p)==3 and all(x.stat().st_size>1024 for x in p), 'Git LFS checkout required'"
 USER app
