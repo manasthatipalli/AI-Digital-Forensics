@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI-assisted forensic video triage</title>
+<meta name="description" content="Review an authorized video with AI-assisted frame selection, weapon detection, integrity checks and a forensic report.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23d9323d' width='32' height='32' rx='8'/%3E%3Cpath d='M12 8L24 16L12 24Z' fill='white'/%3E%3C/svg%3E">
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#242936;background:#f6f7f9}
+iframe,main{position:fixed;inset:0;width:100%;height:100%;border:0;background:white}
+main{overflow:auto;display:flex;align-items:safe center;justify-content:center;padding:clamp(16px,4vw,52px);background:#f6f7f9}
+article{width:min(100%,740px);margin:auto}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{margin-bottom:22px}
+small,footer,#note{font-size:14px;color:#575f70}
+.tag,#status{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600}
+.tag svg{color:#ce303b}
+#status:before{content:"";display:block;width:9px;height:9px;border-radius:50%;background:#bd6800}
+#status.ready:before{background:#118255}
+section{border:1px solid #e0e3e9;border-radius:18px;padding:clamp(20px,5vw,42px);background:#fff;box-shadow:0 7px 24px #14203807}
+h1{margin:0;font-size:clamp(27px,4vw,37px);letter-spacing:-.04em;line-height:1.15}
+p{color:#545e70;margin:12px 0 24px}
+button,.choose{display:inline-flex;align-items:center;justify-content:center;gap:9px;font:inherit;font-weight:600;cursor:pointer;border:0;border-radius:9px;padding:12px 20px;background:#cf303c;color:#fff}
+button:disabled{opacity:.72;cursor:wait}
+button:hover,.choose:hover{background:#ad2530}
+a,.link{color:#3e5066;text-underline-offset:3px}
+.link,.link:hover{background:transparent;padding:6px 0;font-size:14px;text-decoration:underline}
+.link:hover,a:hover{color:#af2531}
+#zone{border:1.5px dashed #b6becc;border-radius:12px;display:grid;justify-items:center;gap:10px;background:#fafbfc;padding:32px 15px;text-align:center}
+#zone.active{background:#fff4f4;border-color:#cf303c}
+input{position:absolute;width:1px;height:1px;clip-path:inset(50%)}
+input:focus-visible+.choose{outline:3px solid #337fc1;outline-offset:4px}
+video{display:block;background:#171c25;border-radius:10px;width:100%;max-height:34vh;margin:12px 0}
+#name{word-break:break-all}
+#note{margin:18px 0 0}
+#error{color:#ae1e2b;margin:10px 0}
+footer{margin-top:18px}
+footer span{max-width:420px}
+#help{background:#fff5e7;padding:12px;border-radius:8px;margin:14px 0 0;font-size:14px}
+@media(max-width:500px){header{margin-bottom:14px}.tag,#status{font-size:13px}section{padding:20px}#zone{padding:24px 10px}}
+</style>
+</head>
+<body>
+<iframe title="Streamlit video analyzer" allow="fullscreen" inert></iframe>
+<main>
+<article>
+<header>
+<div class="tag"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg>Digital forensics</div>
+<span role="status" id="status">Starting analyzer…</span>
+</header>
+<section>
+<h1>AI-assisted forensic video triage</h1>
+<p>Choose a video to preview it here. The analyzer checks file integrity, highlights key frames and generates a report.</p>
+<div id="zone">
+<input id="file" type="file" accept=".mp4,.avi,.mov,.mkv,.m4v">
+<label for="file" class="choose">Choose a video</label>
+<small>or drop a file here</small>
+<small>MP4, AVI, MOV, MKV or M4V · Up to 200 MB</small>
+</div>
+<div id="selected" hidden>
+<div class="row"><strong id="name"></strong><button class="link" id="remove">Remove</button></div>
+<video controls playsinline preload="metadata" hidden></video>
+<p id="noPreview" hidden>This browser can’t preview the video. You can still upload it.</p>
+<button id="send">Upload to analyzer</button>
+</div>
+<p id="error" role="alert" hidden></p>
+<p id="note">Use only synthetic or authorized footage. Your video stays on this device until you request upload to Streamlit. Reports and custody history last only for this session.</p>
+<p id="help" hidden>Streamlit may be asleep. Open the analyzer to check for a wake-up prompt. You may need to select your video again.</p>
+</section>
+<footer>
+<button id="open" class="link">Open analyzer</button>
+<a href="https://manas-ai-digital-forensics.streamlit.app/" target="_blank" rel="noopener noreferrer">Direct Streamlit link</a>
+<a href="https://github.com/manasthatipalli/AI-Digital-Forensics" target="_blank" rel="noopener noreferrer">Source · AGPL-3.0</a>
+</footer>
+<small>Research prototype for decision support only. It cannot determine guilt.</small>
+<noscript>Enable JavaScript to upload videos.</noscript>
+</article>
+</main>
+<script>
+const find = s => document.querySelector(s)
+const app = 'https://manas-ai-digital-forensics.streamlit.app'
+const frame = find('iframe'), input = find('#file'), preview = find('video')
+const zone = find('#zone'), send = find('#send'), statusText = find('#status')
+let file, port, pending = false, sending = false, timeout
+function message(value) {
+  find('#error').hidden = !value
+  find('#error').textContent = value
+}
+function reset() {
+  if (preview.src) URL.revokeObjectURL(preview.src)
+  preview.removeAttribute('src')
+  preview.load()
+  file = undefined
+  input.value = ''
+  pending = false
+  sending = false
+  clearTimeout(timeout)
+  send.disabled = false
+  send.textContent = 'Upload to analyzer'
+  find('#remove').disabled = false
+  zone.hidden = false
+  find('#selected').hidden = true
+  message('')
+}
+function select(candidate) {
+  if (!candidate || file) return
+  if (!/\.(mp4|avi|mov|mkv|m4v)$/i.test(candidate.name) || !candidate.size || candidate.size > 200 * 1024 * 1024) {
+    input.value = ''
+    return message('Choose a non-empty video in a supported format up to 200 MB.')
+  }
+  message('')
+  file = candidate
+  zone.hidden = true
+  find('#selected').hidden = false
+  find('#name').textContent = file.name
+  find('#noPreview').hidden = true
+  preview.hidden = false
+  preview.src = URL.createObjectURL(file)
+}
+preview.onerror = () => {
+  if (file) {
+    preview.hidden = true
+    find('#noPreview').hidden = false
+  }
+}
+input.onchange = () => select(input.files[0])
+for (const type of ['dragover','drop']) window.addEventListener(type, event => event.preventDefault())
+zone.ondragover = () => zone.classList.add('active')
+zone.ondragleave = () => zone.classList.remove('active')
+zone.ondrop = event => {
+  zone.classList.remove('active')
+  select(event.dataTransfer.files[0])
+}
+function openAnalyzer() {
+  reset()
+  find('main').hidden = true
+  frame.inert = false
+  frame.focus()
+  if (port) port.close()
+}
+function fail() {
+  reset()
+  message('The connection was interrupted. Open the analyzer and choose the video there.')
+}
+function transfer() {
+  if (!pending || !file || !port || sending) return
+  sending = true
+  send.textContent = 'Connecting to uploader…'
+  find('#remove').disabled = true
+  timeout = setTimeout(fail, 8000)
+  try {
+    port.postMessage(file)
+  } catch {
+    fail()
+  }
+}
+window.addEventListener('message', event => {
+  if (event.origin !== app || event.data !== 'forensic-uploader-ready' || !event.ports[0] || !event.source) return
+  if (event.source !== frame.contentWindow && event.source.parent !== frame.contentWindow) return
+  if (find('main').hidden || sending) return
+  if (port) port.close()
+  port = event.ports[0]
+  port.onmessage = e => {
+    if (sending) e.data === 'accepted' ? openAnalyzer() : fail()
+  }
+  statusText.textContent = 'Analyzer ready'
+  statusText.className = 'ready'
+  find('#help').hidden = true
+  transfer()
+})
+find('#open').onclick = openAnalyzer
+find('#remove').onclick = reset
+send.onclick = () => {
+  pending = true
+  send.textContent = 'Waiting for analyzer…'
+  send.disabled = true
+  transfer()
+}
+window.addEventListener('load', () => setTimeout(() => {
+  frame.src = app + '/?embed=true&launch=1'
+  setTimeout(() => { if (!port) find('#help').hidden = false }, 25000)
+}, 0))
+</script>
+</body>
+</html>
