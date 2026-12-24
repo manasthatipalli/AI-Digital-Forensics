@@ -17,6 +17,7 @@ It is a research prototype. It supports an analyst; it does not decide anything.
 -----------------------------------------------
 App/
   app.py                       <- the Streamlit app
+  forensic_models.py           <- video decoding and model inference
   README.md                    <- this file
   Requirements.txt
   model/
@@ -26,7 +27,7 @@ App/
       yolo_runs/weapon_clean/weights/best.pt   (used)
       ...everything else in that folder is an archive of results and is NOT needed to run the app
     clip/                      <- OPTIONAL: CLIP weights for offline use (from demo_assets.zip). If absent, CLIP is
-                                  downloaded from Hugging Face on the first run (about 600 MB, needs internet once).
+                                  downloaded from Hugging Face on the first analysis (about 600 MB, needs internet once).
   test_clips/                  <- OPTIONAL: demo clips + answer_key.csv (from demo_assets.zip)
 
 The app also finds the demo assets if you extracted demo_assets.zip into App/model/demo_assets/ (then the clips are in
@@ -61,7 +62,7 @@ Useful options:
     python -m streamlit run app.py --server.address 127.0.0.1 --server.port 8502                 (if port 8501 is busy)
     python -m streamlit run app.py --server.address 127.0.0.1 --server.fileWatcherType none      (hides a harmless torch/Streamlit file-watcher warning)
 
-The first start is slow: the models load (and CLIP downloads if model/clip is missing). Later starts are faster.
+The upload screen and ledger open before model loading. The first analysis checks the local CLIP cache and downloads missing weights. The classifier and detector stay in memory across reruns until the app restarts or the cache is cleared.
 
 
 4. Using the app
@@ -102,7 +103,7 @@ Kaggle dataset page) is a more convincing live illustration, but accuracy on raw
 ------------------
   "Could not find final_heads.pt"        The model folder is in the wrong place. See section 1.
   "A required package is missing"        Install it with pip (section 2), in the same environment you run Streamlit from.
-  Very slow first start                  CLIP is downloading (about 600 MB, cached afterwards in your user .cache\huggingface).
+  Slow first analysis                    CLIP is downloading (about 600 MB, cached afterwards in your user .cache\huggingface).
   CUDA out of memory                     Close other GPU programs, or force CPU for this terminal:
                                              $env:CUDA_VISIBLE_DEVICES=""      (PowerShell)
                                          then run streamlit again.

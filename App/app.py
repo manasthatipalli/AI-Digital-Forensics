@@ -13,26 +13,9 @@ import html
 import random
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
 import streamlit as st
 
 st.set_page_config(page_title="AI-assisted forensic video triage", layout="wide")
-
-try:
-    import torch
-    import torch.nn as nn
-    import torch.nn.functional as F
-    import cv2
-    from PIL import Image
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from transformers import CLIPModel
-    from ultralytics import YOLO
-except Exception as ex:
-    st.error("A required package is missing or broken: %s\n\nSee README.md, step 2 (install packages)." % ex)
-    st.stop()
 
 HERE = Path(__file__).resolve().parent
 if "_workspace" not in st.session_state:
@@ -79,19 +62,8 @@ for p in (HEADS_PT, STATS_PT, WEAPON_PT):
         st.error("Missing model file: %s" % p)
         st.stop()
 
-dev = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-ON_GPU = dev.type == "cuda"
-DT = torch.float16 if ON_GPU else torch.float32
-MAX_FRAMES = 256 if ON_GPU else 160
-W_MAX = 48 if ON_GPU else 16
-YOLO_DEV = 0 if ON_GPU else "cpu"
 REFER_THR = 0.343
 GENESIS = "0" * 64
-
-
-def sync():
-    if ON_GPU:
-        torch.cuda.synchronize()
 
 
 def canon(d):
@@ -176,68 +148,34 @@ def get_lock():
     return threading.Lock()
 
 
-class MIL(nn.Module):
-
-    def __init__(self, d_in=512, d=256, nc=14):
-        super().__init__()
-        self.proj = nn.Sequential(nn.Dropout(0.5), nn.Linear(d_in, d), nn.GELU(), nn.Dropout(0.3))
-        self.av, self.au, self.aw = nn.Linear(d, 128), nn.Linear(d, 128), nn.Linear(128, 1)
-        self.cls = nn.Linear(d, nc)
-
-    def forward(self, x, mask=None):
-        if mask is None:
-            mask = torch.ones(x.shape[:2], dtype=torch.bool, device=x.device)
-        h = self.proj(x)
-        a = self.aw(torch.tanh(self.av(h)) * torch.sigmoid(self.au(h))).squeeze(-1).masked_fill(~mask, -1e9)
-        w = torch.softmax(a, 1)
-        return self.cls((w.unsqueeze(-1) * h).sum(1)), w
-
-
-class ClipEnc(nn.Module):
-    def __init__(self, clip):
-        super().__init__()
-        self.vm, self.proj = clip.vision_model, clip.visual_projection
-        self.register_buffer("mean", torch.tensor([0.48145466, 0.4578275, 0.40821073]).view(1, 3, 1, 1))
-        self.register_buffer("std", torch.tensor([0.26862954, 0.26130258, 0.27577711]).view(1, 3, 1, 1))
-
-    def forward(self, x):
-        x = ((x - self.mean) / self.std).to(DT)
-        return self.proj(self.vm(pixel_values=x).pooler_output).float()
-
-
-@st.cache_resource(show_spinner="Loading models (the first run downloads CLIP, about 600 MB, unless model/clip exists)...")
-def load_all():
+@st.cache_data(show_spinner=False)
+def check_models(signatures):
     expected = {
         "best.pt": "d16dd0739388488b814ca9ec92ceb60f68fe771266e7bef4cd3858af9a61fc42",
         "clip_feat_stats.pt": "f9348169160748bea8ed70282259c79c770eb158a0a8ade8d30e16b58b25c7c5",
         "final_heads.pt": "b808da41ff344d00cf094693cd7e2e4304348bd2f61ac6d28c373139272834ab",
     }
-    for path in (HEADS_PT, STATS_PT, WEAPON_PT):
+    for filename, _, _ in signatures:
+        path = Path(filename)
         if sha256_file(path) != expected[path.name]:
             raise RuntimeError(f"Invalid model file {path.name}. Verify Git LFS checkout and checkpoint integrity.")
-    fin = torch.load(str(HEADS_PT), map_location="cpu", weights_only=False)
-    classes = fin["classes"]
-    mu, sd = fin["mu"].to(dev), fin["sd"].to(dev)
-    heads = []
-    for sdict in fin["heads"]["attention"]:
-        m = MIL(nc=len(classes)).to(dev)
-        m.load_state_dict(sdict)
-        m.eval()
-        heads.append(m)
-    clip_src = str(CLIP_LOCAL) if (CLIP_LOCAL / "config.json").exists() else "openai/clip-vit-base-patch16"
-    clip = CLIPModel.from_pretrained(clip_src, dtype=DT, use_safetensors=False if clip_src == "openai/clip-vit-base-patch16" else None)
-    enc = ClipEnc(clip).to(dev).eval()
-    yolo = YOLO(str(WEAPON_PT))
-    prov = {"final_heads.pt": sha256_file(HEADS_PT), "clip_feat_stats.pt": sha256_file(STATS_PT),
-            "weapon_best.pt": sha256_file(WEAPON_PT)}
-    return {"classes": classes, "mu": mu, "sd": sd, "heads": heads, "enc": enc, "yolo": yolo, "prov": prov}
+    return {"final_heads.pt": expected["final_heads.pt"], "clip_feat_stats.pt": expected["clip_feat_stats.pt"],
+            "weapon_best.pt": expected["best.pt"]}
 
 
-M = load_all()
-classes, mu, sd, heads, enc, yolo, PROV = M["classes"], M["mu"], M["sd"], M["heads"], M["enc"], M["yolo"], M["prov"]
-NC = len(classes)
-NID = classes.index("NormalVideos")
+def model_provenance():
+    signatures = []
+    for path in (HEADS_PT, STATS_PT, WEAPON_PT):
+        info = path.stat()
+        signatures.append((str(path), info.st_size, (info.st_mtime_ns, info.st_ctime_ns)))
+    return check_models(signatures)
+
+
+PROV = model_provenance()
 LOCK = get_lock()
+if "_ledger_lock" not in st.session_state:
+    st.session_state["_ledger_lock"] = threading.RLock()
+LEDGER_LOCK = st.session_state["_ledger_lock"]
 
 
 def init_ledger():
@@ -266,9 +204,10 @@ def sync_clips():
         led.write_anchor()
 
 
-with LOCK:
+with LEDGER_LOCK:
     init_ledger()
-    sync_clips()
+    if CLIPS.exists():
+        sync_clips()
 KEY = KEY_PATH.read_bytes()
 
 
@@ -287,157 +226,6 @@ def custody_check(led, path):
     return "NEW", "EV-U-%s" % h[:8], h
 
 
-def letterbox64(rgb):
-    h, w = rgb.shape[:2]
-    s = 64.0 / max(h, w)
-    nw, nh = max(1, round(w * s)), max(1, round(h * s))
-    im = cv2.resize(rgb, (nw, nh), interpolation=cv2.INTER_AREA)
-    out = np.zeros((64, 64, 3), np.uint8)
-    y0, x0 = (64 - nh) // 2, (64 - nw) // 2
-    out[y0:y0 + nh, x0:x0 + nw] = im
-    return out
-
-
-def sample_video(path, max_frames=MAX_FRAMES):
-    cap = cv2.VideoCapture(str(path))
-    if not cap.isOpened():
-        raise ValueError("Cannot open this video file.")
-    fps = cap.get(cv2.CAP_PROP_FPS)
-    fps = fps if (fps and np.isfinite(fps) and fps > 0) else 30.0
-    step = 1 if fps <= 6 else max(1, int(round(fps / 3.0)))
-    n_total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    want = None
-    if n_total > 0:
-        cand = np.arange(0, n_total, step)
-        if len(cand):
-            want = set(int(i) for i in cand[np.linspace(0, len(cand) - 1, min(len(cand), max_frames)).round().astype(int)])
-    f64, small, times, i = [], [], [], 0
-    last = max(want) if want else None
-    while True:
-        if not cap.grab():
-            break
-        take = (i in want) if want is not None else (i % step == 0)
-        if take:
-            ok, bgr = cap.retrieve()
-            if ok:
-                rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-                f64.append(letterbox64(rgb))
-                s = 640.0 / max(bgr.shape[:2])
-                small.append(cv2.resize(bgr, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) if s < 1 else bgr)
-                times.append(i / fps)
-        i += 1
-        if last is not None and i > last:
-            break
-        if want is None and len(f64) >= 600:
-            break
-    cap.release()
-    if len(f64) < 4:
-        raise ValueError("Too few readable frames (need at least 4).")
-    if len(f64) > max_frames:
-        k = np.linspace(0, len(f64) - 1, max_frames).round().astype(int)
-        f64, small, times = [f64[j] for j in k], [small[j] for j in k], [times[j] for j in k]
-    return np.stack(f64), small, times
-
-
-def content_box(f64):
-    mask = f64.max(-1) > 12
-    rf, cf = mask.any(2).mean(0), mask.any(1).mean(0)
-    r, c = np.where(rf > 0.05)[0], np.where(cf > 0.05)[0]
-    if len(r) < 24 or len(c) < 24:
-        return np.array([0, 64, 0, 64], np.float32)
-    return np.array([c[0], c[-1] + 1, r[0], r[-1] + 1], np.float32)
-
-
-def crop_resize(img, box, out=224):
-    n = img.size(0)
-    sxc, txc = (box[:, 1] - box[:, 0]) / 64.0, (box[:, 0] + box[:, 1]) / 64.0 - 1
-    syc, tyc = (box[:, 3] - box[:, 2]) / 64.0, (box[:, 2] + box[:, 3]) / 64.0 - 1
-    th = torch.zeros(n, 2, 3, device=dev)
-    th[:, 0, 0], th[:, 0, 2], th[:, 1, 1], th[:, 1, 2] = sxc, txc, syc, tyc
-    grid = F.affine_grid(th, (n, 3, out, out), align_corners=False)
-    return F.grid_sample(img, grid, mode="bilinear", padding_mode="border", align_corners=False).clamp_(0, 1)
-
-
-@torch.no_grad()
-def encode(f64, box, bs=None):
-    bs = bs or (128 if ON_GPU else 32)
-    bx = torch.as_tensor(box, device=dev).unsqueeze(0)
-    out = []
-    for i in range(0, len(f64), bs):
-        img = torch.as_tensor(f64[i:i + bs], device=dev).permute(0, 3, 1, 2).float().div(255)
-        out.append(enc(crop_resize(img, bx.expand(len(img), -1))))
-    return (torch.cat(out) - mu) / sd
-
-
-@torch.no_grad()
-def classify(fb):
-    xb = fb.unsqueeze(0)
-    p = torch.stack([torch.softmax(m(xb)[0], 1) for m in heads]).mean(0)[0]
-    pred = int(p.argmax())
-    sec = p.clone()
-    sec[pred] = -1
-    run = int(sec.argmax())
-    s = torch.zeros(len(fb), device=dev)
-    for m in heads:
-        h = m.proj(xb)
-        a = m.aw(torch.tanh(m.av(h)) * torch.sigmoid(m.au(h))).squeeze(-1)
-        w = torch.softmax(a, 1)
-        s += (w * (h * (m.cls.weight[pred] - m.cls.weight[run])).sum(-1))[0] / len(heads)
-    return p.cpu().numpy(), pred, s.cpu().numpy()
-
-
-def detect_weapons(small_bgr, max_frames=W_MAX):
-    idx = np.linspace(0, len(small_bgr) - 1, min(len(small_bgr), max_frames)).round().astype(int)
-    res = yolo.predict([small_bgr[i] for i in idx], imgsz=960, conf=0.25, verbose=False, device=YOLO_DEV)
-    hits = [(float(r.boxes.conf.max()), int(i), r.plot()[..., ::-1]) for i, r in zip(idx, res) if len(r.boxes)]
-    hits.sort(key=lambda t: -t[0])
-    return len(idx), hits
-
-
-@torch.no_grad()
-def occlusion(frame, box, fb, pos, c, patch=16, stride=8):
-    starts = list(range(0, 64 - patch + 1, stride))
-    fill = frame.reshape(-1, 3).mean(0).astype(np.uint8)
-    variants, coords = [], []
-    for r0 in starts:
-        for c0 in starts:
-            v = frame.copy()
-            v[r0:r0 + patch, c0:c0 + patch] = fill
-            variants.append(v)
-            coords.append((r0, c0))
-    bag = fb.unsqueeze(0).expand(len(variants), -1, -1).clone()
-    bag[:, pos] = encode(np.stack(variants), box)
-    po = torch.stack([torch.softmax(m(bag)[0], 1) for m in heads]).mean(0)[:, c]
-    pb = torch.stack([torch.softmax(m(fb.unsqueeze(0))[0], 1) for m in heads]).mean(0)[0, c]
-    hm, ct = np.zeros((64, 64)), np.zeros((64, 64))
-    for (r0, c0), dv in zip(coords, (pb - po).cpu().numpy()):
-        hm[r0:r0 + patch, c0:c0 + patch] += dv
-        ct[r0:r0 + patch, c0:c0 + patch] += 1
-    return hm / np.maximum(ct, 1)
-
-
-def render_heat(frame, box, hm, label):
-    x0, x1, y0, y1 = box.astype(int)
-    fig, ax = plt.subplots(1, 2, figsize=(7, 3.3))
-    ax[0].imshow(frame[y0:y1, x0:x1])
-    ax[1].imshow(frame[y0:y1, x0:x1])
-    ax[1].imshow(hm[y0:y1, x0:x1], cmap="jet", alpha=0.45)
-    ax[0].set_title("top evidence frame", fontsize=8)
-    ax[1].set_title("occlusion: drop in P(%s)" % label[:12], fontsize=8)
-    for a in ax:
-        a.axis("off")
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=110, bbox_inches="tight")
-    plt.close(fig)
-    return Image.open(io.BytesIO(buf.getvalue())).convert("RGB")
-
-
-def thumb(frame, box, w=256):
-    x0, x1, y0, y1 = box.astype(int)
-    c = frame[y0:y1, x0:x1]
-    return cv2.resize(c, (w, max(1, int(w * c.shape[0] / c.shape[1]))), interpolation=cv2.INTER_CUBIC)
-
-
 REPORT_CSS = ("body{font-family:Arial,sans-serif;max-width:980px;margin:24px auto;color:#222}h1{font-size:22px}"
               "h2{font-size:16px;border-bottom:1px solid #ccc;padding-bottom:3px;margin-top:22px}"
               "table{border-collapse:collapse;font-size:13px}td,th{border:1px solid #bbb;padding:3px 8px;text-align:left}"
@@ -446,6 +234,9 @@ REPORT_CSS = ("body{font-family:Arial,sans-serif;max-width:980px;margin:24px aut
 
 
 def b64png(a):
+    import numpy as np
+    from PIL import Image
+
     im = Image.fromarray(a) if isinstance(a, np.ndarray) else a
     buf = io.BytesIO()
     im.save(buf, format="PNG")
@@ -513,8 +304,12 @@ def build_report(R, led):
 <p class='mono'>Ledger head hash: {head_hash}<br>A REPORT_GENERATED entry with this report's SHA-256 follows in the ledger.</p></body></html>"""
 
 
+class ModelLoadError(RuntimeError):
+    pass
+
+
 def analyze(path, explain=True, weapons=True):
-    with LOCK:
+    with LEDGER_LOCK:
         timing, t_all = {}, time.perf_counter()
         led = LedgerFile(LED_PATH, KEY)
         with open(ANCHOR_PATH, "r", encoding="utf-8") as f:
@@ -543,32 +338,54 @@ def analyze(path, explain=True, weapons=True):
             led.append("lab_system", "HASH_VERIFIED", ev_id, h, {"result": "match"})
         led.write_anchor()
         t0 = time.perf_counter()
-        f64, small, times = sample_video(path)
-        timing["decode + sample"] = time.perf_counter() - t0
-        t0 = time.perf_counter()
-        box = content_box(f64)
-        fb = encode(f64, box)
-        sync()
-        timing["CLIP features"] = time.perf_counter() - t0
-        t0 = time.perf_counter()
-        p, pred, s = classify(fb)
-        sync()
-        timing["classifier"] = time.perf_counter() - t0
-        n_chk, hits = 0, []
-        if weapons:
+        with st.spinner("Analyzing video...", show_time=True), LOCK:
+            timing["queue"] = time.perf_counter() - t0
             t0 = time.perf_counter()
-            n_chk, hits = detect_weapons(small)
-            timing["weapon detector"] = time.perf_counter() - t0
-        heat = None
-        if explain:
+            try:
+                import numpy as np
+                import forensic_models as models
+            except ImportError as ex:
+                raise ModelLoadError from ex
+            timing["analysis libraries"] = time.perf_counter() - t0
             t0 = time.perf_counter()
-            top = int(np.argmax(s))
-            heat = render_heat(f64[top], box, occlusion(f64[top], box, fb, top, pred), classes[pred])
-            timing["occlusion map"] = time.perf_counter() - t0
+            f64, small, times = models.sample_video(path)
+            timing["decode + sample"] = time.perf_counter() - t0
+            t0 = time.perf_counter()
+            try:
+                if model_provenance() != PROV:
+                    raise RuntimeError("Model files changed.")
+                classes, heads, encoder = models.load_classifier(HEADS_PT, CLIP_LOCAL)
+                if weapons:
+                    yolo = models.load_detector(WEAPON_PT)
+            except Exception as ex:
+                raise ModelLoadError from ex
+            timing["model setup"] = time.perf_counter() - t0
+            R.update(classes=list(classes), device=models.dev.type.upper())
+            t0 = time.perf_counter()
+            box = models.content_box(f64)
+            fb = models.encode(f64, box, encoder)
+            models.sync()
+            timing["CLIP features"] = time.perf_counter() - t0
+            t0 = time.perf_counter()
+            p, pred, s = models.classify(fb, heads)
+            models.sync()
+            timing["classifier"] = time.perf_counter() - t0
+            n_chk, hits = 0, []
+            if weapons:
+                t0 = time.perf_counter()
+                n_chk, hits = models.detect_weapons(small, yolo)
+                timing["weapon detector"] = time.perf_counter() - t0
+            heat = None
+            if explain:
+                t0 = time.perf_counter()
+                top = int(np.argmax(s))
+                heatmap = models.occlusion(f64[top], box, fb, top, pred, heads, encoder)
+                heat = models.render_heat(f64[top], box, heatmap, classes[pred])
+                timing["occlusion map"] = time.perf_counter() - t0
         order = np.argsort(-s)[:3]
         R.update(n_frames=len(f64), P=p, pred=pred, conf=float(p.max()), refer=bool(p.max() < REFER_THR),
-                 crime_score=float(1 - p[NID]), top3=[(classes[i], float(p[i])) for i in np.argsort(-p)[:3]],
-                 evidence=[{"pos": int(q), "t": float(times[q]), "score": float(s[q]), "img": thumb(f64[q], box)} for q in order],
+                 crime_score=float(1 - p[classes.index("NormalVideos")]), top3=[(classes[i], float(p[i])) for i in np.argsort(-p)[:3]],
+                 evidence=[{"pos": int(q), "t": float(times[q]), "score": float(s[q]), "img": models.thumb(f64[q], box)} for q in order],
                  weapon_checked=n_chk, n_weapon=len(hits), weapon_hits=hits, heat=heat, S=s, times=times)
         t0 = time.perf_counter()
         ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -610,6 +427,10 @@ def show_result(R):
         st.code("expected  %s\nobserved  %s" % (R["expected_sha256"], R["sha256"]))
         st.write("The event was written to the custody ledger: %s" % R["new_entries"])
         return
+    import numpy as np
+    import pandas as pd
+
+    classes = R["classes"]
     t1 = R["top3"][0]
     if R["refer"]:
         st.warning("REFERRED TO ANALYST - confidence %.2f is below the review threshold (%s). Top suggestion: %s (%.2f)."
@@ -622,7 +443,7 @@ def show_result(R):
     c3.metric("Custody", "Verified" if R["status"] == "VERIFIED" else "New evidence")
     c4.metric("Processing time", "%.1f s" % R["timing"]["TOTAL"])
     st.caption("Evidence ID %s | models match initialisation record: %s | device: %s"
-               % (R["evidence_id"], "yes" if R["prov_ok"] else "NO", dev.type.upper()))
+               % (R["evidence_id"], "yes" if R["prov_ok"] else "NO", R["device"]))
 
     st.subheader("Class probabilities (top 5)")
     order = np.argsort(-R["P"])[:5]
@@ -666,11 +487,19 @@ with st.sidebar:
     st.header("Settings")
     explain = st.checkbox("Compute occlusion map", True)
     weapons = st.checkbox("Run weapon detector", True)
-    st.caption("Device: %s | review threshold: %s" % (dev.type.upper(), REFER_THR))
-    st.caption("CLIP weights: %s" % ("local copy" if (CLIP_LOCAL / "config.json").exists() else "downloaded from Hugging Face"))
+    device = (st.session_state.get("R") or {}).get("device")
+    st.caption(("Device: %s | " % device if device else "") + "Review threshold: %s" % REFER_THR)
+    st.caption("CLIP weights: %s" % ("local copy" if (CLIP_LOCAL / "config.json").exists() else "Loaded on first analysis from cache or Hugging Face."))
     st.divider()
     st.header("Custody ledger")
-    if st.button("Verify ledger integrity"):
+    verify_requested = st.button("Verify ledger integrity")
+    history = st.empty()
+
+
+def display_ledger():
+    import pandas as pd
+
+    if verify_requested:
         led_v = LedgerFile(LED_PATH, KEY)
         with open(ANCHOR_PATH, "r", encoding="utf-8") as f:
             bad_v = verify_ledger(led_v.entries, KEY, json.load(f))
@@ -733,9 +562,11 @@ with left:
                 run_path = str(dst)
         if run_path:
             try:
-                with st.spinner("Analyzing (hash check, features, classifier, weapon detector)..."):
-                    st.session_state["R"] = analyze(run_path, explain=explain, weapons=weapons)
-            except Exception as ex:
+                st.session_state["R"] = analyze(run_path, explain=explain, weapons=weapons)
+            except ModelLoadError:
+                st.session_state["R"] = None
+                st.error("The AI models could not load. Retry Analyze in a moment. The first run needs access to Hugging Face.")
+            except Exception:
                 st.session_state["R"] = None
                 st.error("Analysis failed. Check the video format and try again.")
             finally:
@@ -767,3 +598,7 @@ with st.expander("About this prototype: validated performance and limitations"):
         "- The weapon detector fails on tiny objects in CCTV footage.\n"
         "- Attention weights were not faithful explanations; evidence frames use logit-margin scores.\n"
         "- The custody ledger is a signed hash chain, not a distributed ledger; its anchor must be stored outside the ledger.\n")
+
+
+with history.container(), LEDGER_LOCK:
+    display_ledger()
