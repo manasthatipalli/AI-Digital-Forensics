@@ -2,9 +2,17 @@
 
 A Streamlit research prototype for reviewing video evidence. It pairs suggested event categories and selected frames with a record of the file that produced them. A human examiner must assess the original footage and its context. The application cannot establish guilt or determine whether a crime occurred.
 
-**[Live demo](https://manas-ai-digital-forensics.streamlit.app/)** · Public research demo on Streamlit Community Cloud. Choose **Upload a video** and use synthetic clips only. Do not upload sensitive evidence. The deployment tracks `main` and runs `App/app.py` with Python 3.12.
+**[Live demo](https://manas-ai-digital-forensics.vercel.app/)** · [Direct Streamlit access](https://manas-ai-digital-forensics.streamlit.app/)
 
-**Cloud test.** A two-second synthetic H.264 pattern produced three evidence frames and an occlusion map. The classifier suggested Arson (0.25) and referred it for review. YOLO flagged none of six frames. The app generated an HTML report, verified the custody chain and rejected a one-bit change under the original filename. A second browser session showed only its initial ledger entry. These checks establish execution on one input and do not measure accuracy.
+Choose a synthetic clip to preview it in your browser while Streamlit starts. Select **Upload to analyzer**, then **Analyze**. The browser sends the selected video to Streamlit. Vercel serves the static page only. If your browser blocks embedded uploads or Streamlit needs to wake up, use the direct link. Do not upload sensitive evidence.
+
+**Cloud checks**
+
+- In a test through the preview page, a two-second synthetic pattern produced three evidence frames and an occlusion map. The SHA-256 in the HTML report matched the original video. YOLO flagged none of six frames. The four-entry ledger verified. A fresh session contained only its own initial entry.
+- The classifier suggested Arson (0.35) on an abstract pattern. This false positive illustrates why a person must review every result. The test checks that the app runs and cannot measure model accuracy.
+- An earlier direct Streamlit test rejected a one-bit change to a clip under its original filename.
+
+The analyzer runs on Streamlit Community Cloud with Python 3.12 and follows `App/app.py` on `main`. The Vercel deployment uses just `launch/index.html` and `launch/vercel.json`. Redeploy those two files to the same Vercel project when the preview changes. The upload connection accepts only the production origins specified in the two applications.
 
 ## Review workflow
 
@@ -19,6 +27,7 @@ An examiner reviewing hours of footage needs to locate relevant moments and demo
 
 | Component | Responsibility |
 | --- | --- |
+| [Video preview](launch/index.html) | Local preview and upload from the browser to the embedded app |
 | [Streamlit application](App/app.py) | Upload, review controls, temporary session storage and report download |
 | [Inference module](App/forensic_models.py) | Load models on demand, extract features and score video frames |
 | OpenCV, NumPy and Pillow | Decode video, sample frames and prepare images |
