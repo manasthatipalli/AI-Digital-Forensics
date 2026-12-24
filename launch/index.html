@@ -29,6 +29,7 @@ button:hover,.choose:hover{background:#ad2530}
 a,.link{color:#3e5066;text-underline-offset:3px}
 .link,.link:hover{background:transparent;padding:6px 0;font-size:14px;text-decoration:underline}
 .link:hover,a:hover{color:#af2531}
+#direct{position:fixed;top:6px;right:12px;background:white;border-radius:5px;padding:4px 8px;font-size:13px;color:#495261}
 #zone{border:1.5px dashed #b6becc;border-radius:12px;display:grid;justify-items:center;gap:10px;background:#fafbfc;padding:32px 15px;text-align:center}
 #zone.active{background:#fff4f4;border-color:#cf303c}
 input{position:absolute;width:1px;height:1px;clip-path:inset(50%)}
@@ -45,6 +46,7 @@ footer span{max-width:420px}
 </head>
 <body>
 <iframe title="Streamlit video analyzer" allow="fullscreen" inert></iframe>
+<a id="direct" hidden href="https://manas-ai-digital-forensics.streamlit.app/" target="_blank" rel="noopener noreferrer">Open in Streamlit ↗</a>
 <main>
 <article>
 <header>
@@ -139,22 +141,27 @@ function openAnalyzer() {
   find('main').hidden = true
   frame.inert = false
   frame.focus()
+  find('#direct').hidden = false
   if (port) port.close()
 }
 function fail() {
   reset()
   message('The connection was interrupted. Open the analyzer and choose the video there.')
 }
-function transfer() {
+async function transfer() {
   if (!pending || !file || !port || sending) return
   sending = true
   send.textContent = 'Connecting to uploader…'
   find('#remove').disabled = true
-  timeout = setTimeout(fail, 8000)
+  const selection = file
   try {
-    port.postMessage(file)
+    const bytes = await selection.arrayBuffer()
+    if (file !== selection || !pending) return
+    const video = new File([bytes], selection.name, {type:selection.type, lastModified:selection.lastModified})
+    timeout = setTimeout(fail, 8000)
+    port.postMessage(video)
   } catch {
-    fail()
+    if (file === selection) fail()
   }
 }
 window.addEventListener('message', event => {
