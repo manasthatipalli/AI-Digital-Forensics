@@ -496,9 +496,48 @@ with st.sidebar:
     history = st.empty()
 
 
-def display_ledger():
-    import pandas as pd
+def enable_launch_upload():
+    st.components.v2.component("launch_upload", js=r"""
+export default function() {
+    if (window.top === window || !window.MessageChannel || !window.DataTransfer) return
+    const channel = new MessageChannel()
+    const destination = "https://manas-ai-digital-forensics.vercel.app"
+    let timer
+    function connect() {
+        const input = document.querySelector('input[type="file"]')
+        if (!input || input.disabled) {
+            timer = setTimeout(connect, 150)
+            return
+        }
+        channel.port1.onmessage = ({data}) => {
+            channel.port1.onmessage = null
+            try {
+                if (!(data instanceof File) || !data.size || data.size > 200 * 1024 * 1024 ||
+                    !/\.(mp4|avi|mov|mkv|m4v)$/i.test(data.name) || !input.isConnected || input.disabled) {
+                    channel.port1.postMessage("rejected")
+                    return
+                }
+                const batch = new DataTransfer()
+                batch.items.add(data)
+                input.files = batch.files
+                input.dispatchEvent(new Event("change", {bubbles: true}))
+                channel.port1.postMessage("accepted")
+            } catch {
+                channel.port1.postMessage("rejected")
+            }
+        }
+        window.top.postMessage("forensic-uploader-ready", destination, [channel.port2])
+    }
+    connect()
+    return () => {
+        clearTimeout(timer)
+        channel.port1.close()
+    }
+}
+""")(key="launch_upload")
 
+
+def display_ledger():
     if verify_requested:
         led_v = LedgerFile(LED_PATH, KEY)
         with open(ANCHOR_PATH, "r", encoding="utf-8") as f:
@@ -509,6 +548,11 @@ def display_ledger():
             st.success("Ledger OK: %d entries, anchor matches." % len(led_v.entries))
     with st.expander("Last ledger entries"):
         led_v = LedgerFile(LED_PATH, KEY)
+        if len(led_v.entries) == 1 and led_v.entries[0]["action"] == "SYSTEM_INIT":
+            first = led_v.entries[0]
+            st.caption(f"#{first['index']} · {first['timestamp_utc']} UTC · {first['actor']} · SYSTEM_INIT · {first['evidence_id']}")
+            return
+        import pandas as pd
         st.dataframe(pd.DataFrame([{"#": x["index"], "time (UTC)": x["timestamp_utc"], "actor": x["actor"], "action": x["action"],
                                     "evidence": x["evidence_id"]} for x in led_v.entries[-15:]]))
 
@@ -531,6 +575,9 @@ with left:
         tamper = st.checkbox("Simulate tampering (flip 1 bit in a copy of this clip)", False)
     else:
         upload = st.file_uploader("Upload a video file", type=["mp4", "avi", "mov", "mkv", "m4v"])
+        if upload is None and st.query_params.get("launch") == "1":
+            enable_launch_upload()
+            st.caption("[Trouble uploading? Open Streamlit directly](https://manas-ai-digital-forensics.streamlit.app/)")
         if upload is not None:
             try:
                 encoded = base64.b64encode(upload.getbuffer()).decode("ascii")
