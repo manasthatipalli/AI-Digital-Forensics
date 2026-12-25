@@ -2,9 +2,9 @@
 
 A Streamlit research prototype for reviewing video evidence. It pairs suggested event categories and selected frames with a record of the file that produced them. A human examiner must assess the original footage and its context. The application cannot establish guilt or determine whether a crime occurred.
 
-**[Live demo](https://manas-ai-digital-forensics.vercel.app/)** · [Direct Streamlit access](https://manas-ai-digital-forensics.streamlit.app/)
+**[Live demo on Streamlit](https://manas-ai-digital-forensics.streamlit.app/)**
 
-Choose a synthetic clip to preview it in your browser while Streamlit starts. Select **Upload to analyzer**, then **Analyze**. The browser sends the selected video to Streamlit. Vercel serves the static page only. If your browser blocks embedded uploads or Streamlit needs to wake up, use the direct link. Do not upload sensitive evidence.
+Under **Choose a video**, select a synthetic clip and press **Analyze**. The browser previews the selected file locally while Streamlit receives the original for analysis. The first visit after inactivity may show a wake-up prompt. Models load on the first analysis. Do not upload sensitive evidence.
 
 **Cloud checks**
 
@@ -12,7 +12,7 @@ Choose a synthetic clip to preview it in your browser while Streamlit starts. Se
 - The classifier suggested Arson (0.35) on an abstract pattern. This false positive illustrates why a person must review every result. The test checks that the app runs and cannot measure model accuracy.
 - An earlier direct Streamlit test rejected a one-bit change to a clip under its original filename.
 
-The analyzer runs on Streamlit Community Cloud with Python 3.12 and follows `App/app.py` on `main`. The Vercel deployment uses just `launch/index.html` and `launch/vercel.json`. Redeploy those two files to the same Vercel project when the preview changes. The upload connection accepts only the production origins specified in the two applications.
+The main app runs on Streamlit Community Cloud with Python 3.12 and follows `App/app.py` on `main`. The [optional preview page](https://manas-ai-digital-forensics.vercel.app/) lets you select a clip before Streamlit connects. Vercel serves only `launch/index.html` and `launch/vercel.json`. Redeploy those files separately if the preview page changes.
 
 ## Review workflow
 
