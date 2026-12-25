@@ -18,11 +18,6 @@ import streamlit as st
 st.set_page_config(page_title="AI-assisted forensic video triage", layout="wide")
 
 HERE = Path(__file__).resolve().parent
-if "_workspace" not in st.session_state:
-    st.session_state["_workspace"] = tempfile.TemporaryDirectory(prefix="triage-")
-DATA = Path(st.session_state["_workspace"].name)
-for d in (DATA, DATA / "reports", DATA / "uploads", DATA / "_tamper"):
-    d.mkdir(parents=True, exist_ok=True)
 
 
 def find_clips_dir():
@@ -49,18 +44,6 @@ def find_model_root():
             return c
     return None
 
-
-MODEL_ROOT = find_model_root()
-if MODEL_ROOT is None:
-    st.error("Could not find final_heads.pt. Expected it in  App/model/trained_models_and_results/  (see README.md, 'Folder layout').")
-    st.stop()
-HEADS_PT = MODEL_ROOT / "final_heads.pt"
-STATS_PT = MODEL_ROOT / "clip_feat_stats.pt"
-WEAPON_PT = MODEL_ROOT / "yolo_runs" / "weapon_clean" / "weights" / "best.pt"
-for p in (HEADS_PT, STATS_PT, WEAPON_PT):
-    if not p.exists():
-        st.error("Missing model file: %s" % p)
-        st.stop()
 
 REFER_THR = 0.343
 GENESIS = "0" * 64
@@ -109,11 +92,6 @@ def verify_ledger(entries, key=None, anchor=None):
     return bad
 
 
-LED_PATH = DATA / "ledger.jsonl"
-KEY_PATH = DATA / "ledger_key.bin"
-ANCHOR_PATH = DATA / "ledger_anchor.json"
-
-
 class LedgerFile:
     def __init__(self, path, key):
         self.path, self.key = path, key
@@ -143,7 +121,7 @@ def clip_files():
     return sorted(list(CLIPS.glob("*.mp4")) + list(CLIPS.glob("*.avi")))
 
 
-@st.cache_resource
+@st.cache_resource(show_spinner=False)
 def get_lock():
     return threading.Lock()
 
@@ -171,13 +149,6 @@ def model_provenance():
     return check_models(signatures)
 
 
-PROV = model_provenance()
-LOCK = get_lock()
-if "_ledger_lock" not in st.session_state:
-    st.session_state["_ledger_lock"] = threading.RLock()
-LEDGER_LOCK = st.session_state["_ledger_lock"]
-
-
 def init_ledger():
     if LED_PATH.exists() and KEY_PATH.exists() and ANCHOR_PATH.exists():
         return
@@ -202,13 +173,6 @@ def sync_clips():
             added = True
     if added:
         led.write_anchor()
-
-
-with LEDGER_LOCK:
-    init_ledger()
-    if CLIPS.exists():
-        sync_clips()
-KEY = KEY_PATH.read_bytes()
 
 
 def custody_check(led, path):
@@ -483,17 +447,61 @@ def show_result(R):
         st.table(pd.DataFrame({"seconds": [round(v, 3) for v in R["timing"].values()]}, index=list(R["timing"].keys())))
 
 
-with st.sidebar:
-    st.header("Settings")
-    explain = st.checkbox("Compute occlusion map", True)
-    weapons = st.checkbox("Run weapon detector", True)
-    device = (st.session_state.get("R") or {}).get("device")
-    st.caption(("Device: %s | " % device if device else "") + "Review threshold: %s" % REFER_THR)
-    st.caption("CLIP weights: %s" % ("local copy" if (CLIP_LOCAL / "config.json").exists() else "Loaded on first analysis from cache or Hugging Face."))
-    st.divider()
-    st.header("Custody ledger")
-    verify_requested = st.button("Verify ledger integrity")
-    history = st.empty()
+def video_preview(upload):
+    current = {"id": None}
+    if upload is not None:
+        current = {"id": upload.file_id, "name": upload.name, "size": upload.size}
+    st.components.v2.component("local_video_preview", js=r"""
+export default function({parentElement, data}) {
+    const root = parentElement
+    root.disposePreview?.()
+    function capture(event) {
+        if (!event.target.closest?.('[data-testid="stFileUploaderDropzone"]')) return
+        const files = event.dataTransfer?.files || event.target.files
+        const file = files?.[0]
+        if (files?.length !== 1 || !file?.size || file.size > 200 * 1024 * 1024 ||
+            !/\.(mp4|avi|mov|mkv|m4v)$/i.test(file.name)) return
+        root.pending = file
+    }
+    document.addEventListener("change", capture, true)
+    document.addEventListener("drop", capture, true)
+    if ((root.selection?.id ?? null) !== data.id) {
+        const file = root.pending
+        root.pending = null
+        root.selection = data.id && file && data.size === file.size && data.name === file.name
+            ? {id: data.id, file} : null
+    }
+    let url
+    if (data.id && root.selection) {
+        const video = document.createElement("video")
+        url = URL.createObjectURL(root.selection.file)
+        video.src = url
+        video.controls = true
+        video.playsInline = true
+        video.preload = "metadata"
+        video.style.width = "100%"
+        root.appendChild(video)
+        video.onerror = () => {
+            video.replaceWith("This browser can’t preview this video. You can still analyze it.")
+        }
+    } else if (data.id) {
+        root.append("Preview unavailable. You can still analyze this video.")
+    }
+    const dispose = () => {
+        document.removeEventListener("change", capture, true)
+        document.removeEventListener("drop", capture, true)
+        if (url) URL.revokeObjectURL(url)
+        root.replaceChildren()
+        delete root.disposePreview
+    }
+    root.disposePreview = dispose
+    return () => { if (root.disposePreview === dispose) dispose() }
+}
+""")(key="local_video_preview", data=current)
+
+
+def clear_analysis():
+    st.session_state.pop("R", None)
 
 
 def enable_launch_upload():
@@ -556,6 +564,7 @@ def display_ledger():
         st.dataframe(pd.DataFrame([{"#": x["index"], "time (UTC)": x["timestamp_utc"], "actor": x["actor"], "action": x["action"],
                                     "evidence": x["evidence_id"]} for x in led_v.entries[-15:]]))
 
+
 st.title("AI-assisted forensic video triage")
 st.caption("[Source code](https://github.com/manasthatipalli/AI-Digital-Forensics) · AGPL-3.0 · Use synthetic or authorized footage only.")
 st.caption("Research prototype - decision support only. It is not a determination of fact or guilt.")
@@ -574,18 +583,58 @@ with left:
         path = str(dict((p.stem, p) for p in clips)[choice])
         tamper = st.checkbox("Simulate tampering (flip 1 bit in a copy of this clip)", False)
     else:
-        upload = st.file_uploader("Upload a video file", type=["mp4", "avi", "mov", "mkv", "m4v"])
+        upload = st.file_uploader("Upload a video file", type=["mp4", "avi", "mov", "mkv", "m4v"], on_change=clear_analysis)
+        video_preview(upload)
         if upload is None and st.query_params.get("launch") == "1":
             enable_launch_upload()
             st.caption("[Trouble uploading? Open Streamlit directly](https://manas-ai-digital-forensics.streamlit.app/)")
-        if upload is not None:
-            try:
-                encoded = base64.b64encode(upload.getbuffer()).decode("ascii")
-                st.markdown(f'<video controls style="width:100%" src="data:video/mp4;base64,{encoded}"></video>', unsafe_allow_html=True)
-            except Exception:
-                pass
     go = st.button("Analyze", type="primary")
 
+with st.sidebar:
+    st.header("Settings")
+    explain = st.checkbox("Compute occlusion map", True)
+    weapons = st.checkbox("Run weapon detector", True)
+    device = (st.session_state.get("R") or {}).get("device")
+    st.caption(("Device: %s | " % device if device else "") + "Review threshold: %s" % REFER_THR)
+    st.caption("CLIP weights: %s" % ("local copy" if (CLIP_LOCAL / "config.json").exists() else "Loaded on first analysis from cache or Hugging Face."))
+    st.divider()
+    st.header("Custody ledger")
+    verify_requested = st.button("Verify ledger integrity")
+    history = st.empty()
+
+if "_workspace" not in st.session_state:
+    st.session_state["_workspace"] = tempfile.TemporaryDirectory(prefix="triage-")
+DATA = Path(st.session_state["_workspace"].name)
+for d in (DATA, DATA / "reports", DATA / "uploads", DATA / "_tamper"):
+    d.mkdir(parents=True, exist_ok=True)
+LED_PATH = DATA / "ledger.jsonl"
+KEY_PATH = DATA / "ledger_key.bin"
+ANCHOR_PATH = DATA / "ledger_anchor.json"
+
+MODEL_ROOT = find_model_root()
+if MODEL_ROOT is None:
+    st.error("Could not find final_heads.pt. Expected it in  App/model/trained_models_and_results/  (see README.md, 'Folder layout').")
+    st.stop()
+HEADS_PT = MODEL_ROOT / "final_heads.pt"
+STATS_PT = MODEL_ROOT / "clip_feat_stats.pt"
+WEAPON_PT = MODEL_ROOT / "yolo_runs" / "weapon_clean" / "weights" / "best.pt"
+for p in (HEADS_PT, STATS_PT, WEAPON_PT):
+    if not p.exists():
+        st.error("Missing model file: %s" % p)
+        st.stop()
+
+PROV = model_provenance()
+LOCK = get_lock()
+if "_ledger_lock" not in st.session_state:
+    st.session_state["_ledger_lock"] = threading.RLock()
+LEDGER_LOCK = st.session_state["_ledger_lock"]
+with LEDGER_LOCK:
+    init_ledger()
+    if CLIPS.exists():
+        sync_clips()
+KEY = KEY_PATH.read_bytes()
+
+with left:
     if go:
         st.session_state.pop("R", None)
         run_path = None
